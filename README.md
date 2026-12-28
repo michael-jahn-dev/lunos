@@ -73,8 +73,8 @@ you to `sudo dnf install python3-pyside6` rather than pulling a ~150 MB wheel in
 
 ## Windows
 
-A portable folder: no installation, no administrator rights, no open port. Not tested Not tested with a
-real monitor on Windows yet.
+A portable folder: no installation, no administrator rights, no open port. Not tested with
+a real monitor on Windows yet.
 
 1. Build it with `windows/build.sh` (on Linux; output: `dist/Lunos-Windows.zip`) and extract the
    zip on the Windows machine, e.g. to `%LOCALAPPDATA%\Programs`.
