@@ -1258,6 +1258,7 @@ class Daemon:
 
         self._sensor_connected = False
         self._last_error: str | None = None
+        self._reported_apply_error: str | None = None  # so an unreachable monitor is reported once, not every second
         self._raw_lux: float | None = None
         self._median_lux: float | None = None
 
@@ -1534,13 +1535,16 @@ class Daemon:
             self.current_bucket_index = target_bucket_index
             self._target_dirty = False
             self.update_gate.mark_applied()
+            self._reported_apply_error = None
             log(f"Brightness set: {target_pct}% (at {smoothed_lux:.1f} lx)")
             if not self.monitor.shows_native_osd:
                 notify(f"Brightness: {target_pct}% ({smoothed_lux:.1f} lx)", self.config)
         except RuntimeError as error:
             self._last_error = str(error)
-            log(f"ERROR while setting brightness ({target_pct}%): {error}")
-            notify(f"Error setting brightness: {str(error)[:80]}", self.config)
+            if self._last_error != self._reported_apply_error:
+                self._reported_apply_error = self._last_error
+                log(f"ERROR while setting brightness ({target_pct}%): {error}")
+                notify(f"Error setting brightness: {str(error)[:80]}", self.config)
 
     def _sleep_draining(self, seconds: float) -> None:
         """Waits, but keeps answering control commands - otherwise a 'restart' or a fixed

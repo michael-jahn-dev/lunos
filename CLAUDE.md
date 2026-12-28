@@ -10,7 +10,7 @@ Lunos reads lux values from a Lunar-compatible ESP32 ambient-light sensor over i
 - `control.py` — the control socket (stdlib-only IPC surface the tray talks to). Imported by `main.py`; imports nothing from it.
 - `tray.py` — the optional PySide6 tray app. A pure client: it imports nothing from `main.py`/`control.py` and learns everything over the wire.
 
-Tests live in `tests/` (stdlib `unittest`): `test_main.py` (daemon logic), `test_control.py` (socket protocol), `test_tray.py` (skipped unless PySide6 is installed).
+Tests live in `tests/` (stdlib `unittest`): `test_main.py` (daemon logic), `test_control.py` (socket protocol), `test_tray.py` (skipped unless PySide6 is installed). CI (`.github/workflows/tests.yml`) runs all of them for every PR.
 
 ## Commands
 
@@ -63,6 +63,7 @@ The frozen `Config` dataclass at the top of `main.py` is the **schema, the defau
 - **DBusMenu carries menu items, not widgets.** `QWidgetAction` (a slider in the tray menu) renders in a local Qt popup and is silently dropped by the real Plasma tray. The offset radio submenu is the workaround; real sliders belong in the settings window.
 - **Overlapping buckets are correct.** The tray's curve editor warns when adjacent buckets *don't* overlap. Inverting that warning would push users into a visibly flickering curve — it is the single most damaging possible bug in that dialog.
 - `control.py` deliberately imports nothing from `main.py`: `main.py` runs as a script, so importing it back by name would create a second module object with its own `Config` class. Everything the server needs is duck-typed off the daemon object it is handed.
+- The settings window must not re-read the schema right after `set_config`: the daemon applies it only on the next loop iteration, so the editors would snap back to the old values.
 - Bump `PROTOCOL_VERSION` (in `main.py`, mirrored in `tray.py`) whenever the command set or the snapshot shape changes; both halves check it so mismatched versions fail loudly.
 
 ## Working rules

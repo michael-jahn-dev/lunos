@@ -20,11 +20,13 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # must be set before Qt initialises
 
 try:
+    from PySide6.QtCore import QObject, Signal
     from PySide6.QtWidgets import QApplication
 
-    from tray import SingleInstance, bucket_problems
+    from tray import SettingsDialog, SingleInstance, bucket_problems
 except ImportError:  # PySide6 not installed (e.g. the daemon's venv)
     QApplication = None
+    SettingsDialog = None
     SingleInstance = None
     bucket_problems = None
 
@@ -130,6 +132,55 @@ class TestSingleInstance(unittest.TestCase):
         self.addCleanup(lambda: instance._lock_file and instance._lock_file.close())
         instance.claim()
         self.assertTrue(self.socket.exists())
+
+
+@unittest.skipIf(SettingsDialog is None, "PySide6 not installed")
+class TestSettingsDialog(unittest.TestCase):
+    """
+    Regression: after Apply, the dialog re-read the schema at once. The daemon only
+    applies a change on its next loop iteration, so that reply still held the old
+    values and the editors snapped back to them.
+    """
+
+    class SlowClient(QObject if SettingsDialog else object):
+        """Accepts every change but never gets around to applying it."""
+
+        stateChanged = Signal(dict) if SettingsDialog else None
+
+        def __init__(self):
+            super().__init__()
+            self.requests: list[dict] = []
+
+        def send(self, request, callback=None):
+            self.requests.append(request)
+            replies = {
+                "get_state": {"ok": True, "state": {}},
+                "get_schema": {"ok": True, "schema": [{
+                    "name": "median_window", "kind": "int", "section": "behaviour", "label": "Window",
+                    "apply": "hot", "min": 1, "max": 99, "step": 1, "unit": None, "optional": False,
+                    "help": "", "default": 3, "current": 3,
+                }]},
+                "set_config": {"ok": True, "applied": ["median_window"]},
+            }
+            if callback:
+                callback(replies[request["cmd"]])
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_applied_values_stay_in_the_editors(self):
+        client = self.SlowClient()
+        dialog = SettingsDialog(client)
+        dialog.load()
+        dialog._editors["median_window"].setValue(7)
+        dialog.apply_changes()
+        self.assertEqual(client.requests[-1], {"cmd": "set_config", "fields": {"median_window": 7}})
+        self.assertEqual(dialog._editors["median_window"].value(), 7)
+
+        sent = len(client.requests)
+        dialog.apply_changes()  # nothing left to apply
+        self.assertEqual(len(client.requests), sent)
 
 
 if __name__ == "__main__":

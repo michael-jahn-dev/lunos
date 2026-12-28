@@ -1011,5 +1011,31 @@ class TestDaemonCommands(unittest.TestCase):
         self.assertIs(daemon.config, before)
 
 
+class TestApplyErrors(unittest.TestCase):
+    def test_an_unreachable_monitor_is_reported_once_until_it_works_again(self):
+        monitor = FakeMonitorController(current=20)
+        daemon = make_daemon(monitor)
+        working = monitor.ramp_to
+        failing = mock.Mock(side_effect=RuntimeError("gone"))
+        with mock.patch.object(main, "notify") as notify:
+            monitor.ramp_to = failing
+            for _ in range(5):
+                daemon.handle_reading(900.0)
+            self.assertEqual(notify.call_count, 1)
+            self.assertEqual(failing.call_count, 5)  # it does keep trying
+            self.assertEqual(daemon._last_error, "gone")
+
+            monitor.ramp_to = working
+            daemon.handle_reading(900.0)
+            self.assertEqual(monitor.current, 100)
+
+            notify.reset_mock()
+            monitor.ramp_to = failing
+            daemon.handle_reading(5.0)
+            daemon.handle_reading(5.0)
+            daemon.handle_reading(5.0)
+            self.assertEqual(notify.call_count, 1)  # a new failure is news again
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

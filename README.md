@@ -114,6 +114,8 @@ venv/bin/python3 -m unittest discover -s tests -t . -v   # verbose
 venv/bin/python3 -m unittest tests.test_main             # just the daemon logic
 ```
 
+GitHub Actions runs the suite, including the tray tests, for every pull request.
+
 `tests/test_tray.py` is skipped unless PySide6 is installed. The rest of the tray — SNI
 registration, DBusMenu rendering, the login race — has no automated coverage at all and is left
 to ordinary use on the desktop it runs on.
