@@ -61,7 +61,7 @@ a nonzero exit. Consider a systemd watchdog as a second line of defense
   silent, `client.events()` blocks up to the read timeout (30 s) or the stale
   timeout (90 s). Tray commands (`restart`, `set_offset`, `set_config`) sit
   queued that long. The `Daemon` docstring promises "~1 lux reading".
-- Related UX race: `SettingsDialog._on_applied` immediately re-fetches
+- *(Fixed.)* Related UX race: `SettingsDialog._on_applied` immediately re-fetched
   `get_schema`, which is answered inline from the **old** `self.config`
   (the loop hasn't drained the queued `set_config` yet) — the editors rebuild
   with stale values and the user's change looks lost.

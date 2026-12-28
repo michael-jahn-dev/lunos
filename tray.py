@@ -661,9 +661,11 @@ class SettingsDialog(QDialog):
         if not fields:
             self.status.setText("No changes.")
             return
-        self._client.send({"cmd": "set_config", "fields": fields}, self._on_applied)
+        self._client.send(
+            {"cmd": "set_config", "fields": fields}, lambda reply: self._on_applied(reply, fields)
+        )
 
-    def _on_applied(self, reply: dict) -> None:
+    def _on_applied(self, reply: dict, fields: dict) -> None:
         if not reply.get("ok"):
             details = reply.get("errors") or {"": reply.get("error", "unknown error")}
             self.status.setText("\n".join(f"{name}: {message}" for name, message in details.items()))
@@ -675,7 +677,10 @@ class SettingsDialog(QDialog):
         if reply.get("restart_required"):
             notes.append(f"Takes effect at the next start: {', '.join(reply['restart_required'])}")
         self.status.setText(" · ".join(notes) or "Saved.")
-        self._client.send({"cmd": "get_schema"}, self._build)  # re-read so 'current' matches reality
+        # Accepted means it will be applied, but only on the daemon's next loop iteration. Reading
+        # the schema back right now would still return the old values and reset the editors to them.
+        for name, value in fields.items():
+            self._schema[name]["current"] = value
 
     def _restore_defaults(self) -> None:
         for name, editor in self._editors.items():
