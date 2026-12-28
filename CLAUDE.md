@@ -4,13 +4,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Lunos reads lux values from a Lunar-compatible ESP32 ambient-light sensor over its SSE stream and drives an external monitor's brightness to match. Three top-level modules, no package structure:
+Lunos reads lux values from a Lunar-compatible ESP32 ambient-light sensor over its SSE stream and drives an external monitor's brightness to match. Top-level modules, no package structure:
 
 - `main.py` — the daemon: config schema + overlay, backends, filtering, the `Daemon` loop. This is where the behavior lives.
 - `control.py` — the control socket (stdlib-only IPC surface the tray talks to). Imported by `main.py`; imports nothing from it.
 - `tray.py` — the optional PySide6 tray app. A pure client: it imports nothing from `main.py`/`control.py` and learns everything over the wire.
+- `windows_monitor.py` — the Windows DDC/CI backend (ctypes on `dxva2.dll`). Imported by `main.py` only on Windows; imports nothing from it.
+- `lunos_windows.py` — the Windows entry point: daemon thread + tray in one process. `LocalClient` replaces `DaemonClient` and calls `Daemon.dispatch()` directly.
+- `windows/` — `build.sh` (portable zip), `Lunos.cmd` (launcher, fetches Python on first start), end-user `README.txt`.
 
-Tests live in `tests/` (stdlib `unittest`): `test_main.py` (daemon logic), `test_control.py` (socket protocol), `test_tray.py` (skipped unless PySide6 is installed).
+Tests live in `tests/` (stdlib `unittest`): `test_main.py` (daemon logic), `test_control.py` (socket protocol), `test_tray.py` (skipped unless PySide6 is installed), `test_windows.py` (runs on any OS with a fake monitor API).
 
 ## Commands
 
@@ -18,6 +21,7 @@ Tests live in `tests/` (stdlib `unittest`): `test_main.py` (daemon logic), `test
 ./install.sh                                     # create venv/, pip install requirements, register + (re)start the systemd user service
 ./install.sh --with-tray                         # ...plus lunos-tray.service and the .desktop file (needs system python3-pyside6)
 venv/bin/python3 main.py                         # run the daemon in the foreground (useful for iterating; watch stdout logs)
+windows/build.sh                                 # build dist/Lunos-Windows.zip (runs on Linux)
 python3 tray.py                                  # run the tray app in the foreground (system interpreter, not the venv)
 systemctl --user status lunos.service            # service status
 journalctl --user -u lunos.service -f            # follow live logs
@@ -61,6 +65,9 @@ The frozen `Config` dataclass at the top of `main.py` is the **schema, the defau
 - **DBusMenu carries menu items, not widgets.** `QWidgetAction` (a slider in the tray menu) renders in a local Qt popup and is silently dropped by the real Plasma tray. The offset radio submenu is the workaround; real sliders belong in the settings window.
 - **Overlapping buckets are correct.** The tray's curve editor warns when adjacent buckets *don't* overlap. Inverting that warning would push users into a visibly flickering curve — it is the single most damaging possible bug in that dialog.
 - `control.py` deliberately imports nothing from `main.py`: `main.py` runs as a script, so importing it back by name would create a second module object with its own `Config` class. Everything the server needs is duck-typed off the daemon object it is handed.
+- **Windows:** a laptop's monitor disappears and comes back (docking, sleep) and may have been changed by another computer meanwhile. `take_display_returned()` makes the loop re-anchor then; without it, docking is recorded as a manual override with a bogus persistent offset.
+- **Windows:** new `Config` fields that only make sense on Linux belong in `LINUX_ONLY_FIELDS`. A new module or dependency also has to be added to `windows/build.sh`; `lib/` may only hold abi3 or pure-Python wheels.
+- The settings window must not re-read the schema right after `set_config`: the daemon applies it only on the next loop iteration, so the editors would snap back to the old values.
 - Bump `PROTOCOL_VERSION` (in `main.py`, mirrored in `tray.py`) whenever the command set or the snapshot shape changes; both halves check it so mismatched versions fail loudly.
 
 ## Working rules

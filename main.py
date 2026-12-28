@@ -4,7 +4,7 @@ Lunos - Ambient Light Brightness Daemon
 
 Reads lux values from a Lunar-compatible ESP32 ambient-light sensor
 (SSE stream) and automatically adjusts an external monitor's brightness
-via DDC/CI (through ddcutil).
+via DDC/CI (through KDE PowerDevil or ddcutil on Linux, dxva2 on Windows).
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import os
 import queue
 import re
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
@@ -31,6 +32,10 @@ import sseclient
 # --------------------------------------------------------------------------- #
 # Configuration
 # --------------------------------------------------------------------------- #
+
+IS_WINDOWS = sys.platform == "win32"
+WINDOWS_DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Lunos")
+
 
 class Bucket(NamedTuple):
     """One rung of the lux -> brightness curve. A tuple, so existing indexing still
@@ -91,7 +96,9 @@ class Config:
     # Where the manual-brightness offset survives restarts (state, not config - hence not a
     # config file but an XDG state file). None disables persistence: the offset then resets
     # to 0 on every restart, as it did before.
-    offset_state_file: str | None = "~/.local/state/lunos/offset.json"
+    offset_state_file: str | None = (
+        os.path.join(WINDOWS_DATA_DIR, "offset.json") if IS_WINDOWS else "~/.local/state/lunos/offset.json"
+    )
 
     # If the SSE connection stays open but no valid lux reading arrives for this long
     # (e.g. the sensor is saturated by direct light and stops publishing readings),
@@ -101,7 +108,9 @@ class Config:
     reconnect_delay_seconds: float = 5.0        # wait time before retrying a dropped/failed SSE connection
     connection_timeout_seconds: float = 30.0    # connect + read timeout for the SSE HTTP request
 
-    notifications_enabled: bool = True   # show a desktop notification (via notify-send) on brightness changes
+    # Show a desktop notification on brightness changes. Off by default on Windows, where every
+    # one of them would also pile up in the notification center.
+    notifications_enabled: bool = not IS_WINDOWS
     notification_timeout_ms: int = 10000  # how long a desktop notification stays visible
 
     # Overlapping (min_lux, max_lux, brightness_pct) buckets mapping ambient light to a target
@@ -134,7 +143,7 @@ class Config:
 # and no merge logic.
 # --------------------------------------------------------------------------- #
 
-DEFAULT_CONFIG_FILE = "~/.config/lunos/config.json"
+DEFAULT_CONFIG_FILE = os.path.join(WINDOWS_DATA_DIR, "config.json") if IS_WINDOWS else "~/.config/lunos/config.json"
 CONFIG_FILE_ENV_VAR = "LUNOS_CONFIG_FILE"  # mostly for tests and for running two instances side by side
 
 
@@ -320,6 +329,30 @@ FIELD_SPECS: dict[str, FieldSpec] = {
         minimum=0, maximum=600000, step=500, unit="ms",
         help="How long a notification stays on screen. Some notification daemons enforce their own "
              "limits and ignore this.",
+    ),
+}
+
+
+# Settings that do nothing on Windows; a GUI there shouldn't offer them. They stay valid in
+# FIELD_SPECS, so a config file copied over from Linux still loads without complaints.
+LINUX_ONLY_FIELDS = frozenset({
+    "prefer_powerdevil",
+    "powerdevil_display_label_contains",
+    "powerdevil_show_osd",
+    "powerdevil_redetect_interval_seconds",
+})
+
+# Same setting, different meaning or wording on Windows.
+WINDOWS_FIELD_SPECS: dict[str, FieldSpec] = {
+    "monitor_display": FIELD_SPECS["monitor_display"]._replace(
+        label="Monitor",
+        help="Which external monitor to control when several are connected: its number (1, 2, ...) or "
+             "part of its name. The log shows which one is in use. Leave empty for the first one "
+             "that answers over DDC/CI. The built-in laptop screen is never used.",
+    ),
+    "notifications_enabled": FIELD_SPECS["notifications_enabled"]._replace(
+        help="Pop up a Windows notification when the brightness changes, when a manual change is "
+             "detected, and when setting the brightness fails.",
     ),
 }
 
@@ -514,6 +547,10 @@ def config_schema(config: Config) -> list[dict[str, Any]]:
     defaults = Config()
     schema = []
     for name, spec in FIELD_SPECS.items():
+        if IS_WINDOWS:
+            if name in LINUX_ONLY_FIELDS:
+                continue
+            spec = WINDOWS_FIELD_SPECS.get(name, spec)
         schema.append({
             "name": name,
             "kind": spec.kind,
@@ -563,9 +600,19 @@ def log(message: str) -> None:
     print(message, flush=True)
 
 
+# Set by lunos_windows.py, which shows notifications through its tray icon. Called on the
+# loop thread with (message, timeout_ms).
+notification_handler: Callable[[str, int], None] | None = None
+
+
 def notify(message: str, config: Config) -> None:
     if not config.notifications_enabled:
         return
+    if notification_handler is not None:
+        notification_handler(message, config.notification_timeout_ms)
+        return
+    if IS_WINDOWS:
+        return  # no notify-send there
     subprocess.run(
         ["notify-send", "-t", str(config.notification_timeout_ms), "-i", "info", "-a", "Lunos", "Lunos", message],
         check=False,
@@ -760,7 +807,7 @@ class MonitorController:
     """
     Applies brightness changes through whichever backend is available: PowerDevil when
     running under KDE Plasma 6 (preferred - keeps Plasma's own brightness UI in sync),
-    ddcutil directly everywhere else.
+    ddcutil directly on every other Linux desktop, and dxva2 on Windows.
     """
 
     def __init__(self, config: Config):
@@ -778,6 +825,16 @@ class MonitorController:
     def _select_backend(self) -> None:
         """(Re-)picks the backend for the current config and derives the flags that key off it."""
         config = self._config
+        if IS_WINDOWS:
+            from windows_monitor import WindowsDdcBackend
+
+            self.backend = WindowsDdcBackend(config)
+            self.shows_native_osd = False
+            self._powerdevil_pending = False
+            self._next_powerdevil_redetect_monotonic = 0.0
+            log("Brightness backend: Windows monitor API (direct DDC/CI)")
+            return
+
         backend = PowerDevilBackend.detect(config) if config.prefer_powerdevil else None
         if backend is not None:
             self.backend = backend
@@ -798,7 +855,16 @@ class MonitorController:
 
     @property
     def backend_name(self) -> str:
+        if IS_WINDOWS:
+            return "windows"
         return "powerdevil" if isinstance(self.backend, PowerDevilBackend) else "ddcutil"
+
+    def take_display_returned(self) -> bool:
+        """True once after the monitor was unreachable (or unobserved) and is back, so its
+        brightness is a new baseline and not a manual change. Only the Windows backend
+        reports this."""
+        take = getattr(self.backend, "take_display_returned", None)
+        return take() if take is not None else False
 
     @property
     def powerdevil_pending(self) -> bool:
@@ -1164,8 +1230,11 @@ def read_ambient_lux_values(config: Config):
     publishing readings - StaleSensorData is raised so the caller reconnects
     instead of waiting forever.
     """
+    # The sensor sits on the local network. A company laptop's system proxy cannot reach it, so
+    # on Windows (where requests picks that proxy up from the registry) connect directly.
+    proxies = {"http": None, "https": None} if IS_WINDOWS else None
     response = requests.get(
-        config.sensor_url, stream=True, timeout=config.connection_timeout_seconds
+        config.sensor_url, stream=True, timeout=config.connection_timeout_seconds, proxies=proxies
     )
     try:
         client = sseclient.SSEClient(response)
@@ -1255,6 +1324,7 @@ class Daemon:
 
         self._sensor_connected = False
         self._last_error: str | None = None
+        self._reported_apply_error: str | None = None  # so a missing monitor is reported once, not every second
         self._raw_lux: float | None = None
         self._median_lux: float | None = None
 
@@ -1486,6 +1556,13 @@ class Daemon:
 
         actual_pct = self.override_guard.poll_actual(self.current_pct)
 
+        if self.monitor.take_display_returned():
+            # Re-docked or woken up: whatever the monitor shows now, the user did not just set
+            # it. Take it as the baseline and apply the current target again.
+            self.anchor_to_monitor()
+            self._target_dirty = True
+            actual_pct = None
+
         if actual_pct is not None:
             # The monitor diverged from what we track. On the ddcutil fallback this is
             # often PowerDevil taking over at login (its DDC write and its D-Bus
@@ -1531,13 +1608,16 @@ class Daemon:
             self.current_bucket_index = target_bucket_index
             self._target_dirty = False
             self.update_gate.mark_applied()
+            self._reported_apply_error = None
             log(f"Brightness set: {target_pct}% (at {smoothed_lux:.1f} lx)")
             if not self.monitor.shows_native_osd:
                 notify(f"Brightness: {target_pct}% ({smoothed_lux:.1f} lx)", self.config)
         except RuntimeError as error:
             self._last_error = str(error)
-            log(f"ERROR while setting brightness ({target_pct}%): {error}")
-            notify(f"Error setting brightness: {str(error)[:80]}", self.config)
+            if self._last_error != self._reported_apply_error:
+                self._reported_apply_error = self._last_error
+                log(f"ERROR while setting brightness ({target_pct}%): {error}")
+                notify(f"Error setting brightness: {str(error)[:80]}", self.config)
 
     def _sleep_draining(self, seconds: float) -> None:
         """Waits, but keeps answering control commands - otherwise a 'restart' or a fixed

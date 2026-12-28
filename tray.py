@@ -17,16 +17,21 @@ separate systemd user service and keeps going.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import shutil
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QPainter, QPalette, QPen
+try:
+    import fcntl
+except ImportError:  # Windows, see SingleInstance.claim()
+    fcntl = None
+
+from PySide6.QtCore import QLockFile, QObject, QPointF, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -72,6 +77,12 @@ SECTION_TITLES = {
     "notifications": "Notifications",
 }
 
+BACKEND_TITLES = {
+    "powerdevil": "KDE PowerDevil",
+    "ddcutil": "ddcutil (direct DDC/CI)",
+    "windows": "Windows monitor API (direct DDC/CI)",
+}
+
 # Verified against Breeze with QIcon.hasThemeIcon(): every first choice here exists.
 # The later entries are for other icon themes (Adwaita and friends), not decoration.
 ICON_NAMES = {
@@ -103,6 +114,30 @@ def single_instance_lock_path() -> Path:
     return control_socket_path().parent / "tray.lock"
 
 
+@lru_cache(maxsize=None)
+def painted_icon(status: str) -> QIcon:
+    """The same sun as assets/lunos.svg, for Windows, which has no icon themes. The colours
+    stay legible on both a light and a dark taskbar."""
+    colour = QColor("#f5a623" if status == "normal" else "#8f8f8f")
+    pixmap = QPixmap(64, 64)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.translate(32, 32)
+    painter.setPen(QPen(colour, 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    for _ in range(8):
+        painter.drawLine(QPointF(0, -21), QPointF(0, -27))
+        painter.rotate(45)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(colour)
+    painter.drawEllipse(QPointF(0, 0), 13, 13)
+    if status == "error":
+        painter.setBrush(QColor("#e5383b"))
+        painter.drawEllipse(QPointF(19, 19), 12, 12)
+    painter.end()
+    return QIcon(pixmap)
+
+
 def themed_icon(status: str) -> QIcon:
     """
     Icon by *name* where possible: SNI and DBusMenu both hand the host an icon name
@@ -114,6 +149,8 @@ def themed_icon(status: str) -> QIcon:
     non-null icon for a name the theme has never heard of, so an isNull() chain always
     stops at its first entry and silently ships a blank icon.
     """
+    if sys.platform == "win32":
+        return painted_icon(status)
     for name in ICON_NAMES[status]:
         if QIcon.hasThemeIcon(name):
             return QIcon.fromTheme(name)
@@ -628,9 +665,12 @@ class SettingsDialog(QDialog):
                 self.sensor_status.setText(f"Not connected · {state.get('last_error') or 'waiting'}")
 
         if hasattr(self, "backend_status"):
-            backend = "KDE PowerDevil" if state.get("backend") == "powerdevil" else "ddcutil (direct DDC/CI)"
+            backend = BACKEND_TITLES.get(state.get("backend"), state.get("backend"))
             pending = " · still watching for PowerDevil" if state.get("powerdevil_pending") else ""
-            self.backend_status.setText(f"{backend}{pending} · brightness {state.get('brightness_pct', 0)}%")
+            self.backend_status.setText(
+                f"{backend}{pending} · brightness {state.get('brightness_pct', 0)}%"
+                + (f" · {state['last_error']}" if state.get("sensor_connected") and state.get("last_error") else "")
+            )
 
     # -- applying ----------------------------------------------------------- #
 
@@ -661,9 +701,11 @@ class SettingsDialog(QDialog):
         if not fields:
             self.status.setText("No changes.")
             return
-        self._client.send({"cmd": "set_config", "fields": fields}, self._on_applied)
+        self._client.send(
+            {"cmd": "set_config", "fields": fields}, lambda reply: self._on_applied(reply, fields)
+        )
 
-    def _on_applied(self, reply: dict) -> None:
+    def _on_applied(self, reply: dict, fields: dict) -> None:
         if not reply.get("ok"):
             details = reply.get("errors") or {"": reply.get("error", "unknown error")}
             self.status.setText("\n".join(f"{name}: {message}" for name, message in details.items()))
@@ -675,7 +717,10 @@ class SettingsDialog(QDialog):
         if reply.get("restart_required"):
             notes.append(f"Takes effect at the next start: {', '.join(reply['restart_required'])}")
         self.status.setText(" · ".join(notes) or "Saved.")
-        self._client.send({"cmd": "get_schema"}, self._build)  # re-read so 'current' matches reality
+        # Accepted means it will be applied, but only on the daemon's next loop iteration. Reading
+        # the schema back right now would still return the old values and reset the editors to them.
+        for name, value in fields.items():
+            self._schema[name]["current"] = value
 
     def _restore_defaults(self) -> None:
         for name, editor in self._editors.items():
@@ -706,7 +751,9 @@ class LunosTray(QObject):
     actual slider living in the settings window.
     """
 
-    def __init__(self, client: DaemonClient, app: QApplication):
+    def __init__(
+        self, client: DaemonClient, app: QApplication, quit_label: str = "Quit tray app (daemon keeps running)"
+    ):
         super().__init__(app)
         self._client = client
         self._app = app
@@ -755,7 +802,7 @@ class LunosTray(QObject):
 
         self.menu.addSeparator()
         # Deliberately explicit: quitting the applet is not "turn Lunos off".
-        self.menu.addAction("Quit tray app (daemon keeps running)", app.quit)
+        self.quit_action = self.menu.addAction(quit_label, app.quit)
 
         # Plasma re-reads the menu when it opens; refreshing here keeps a stale
         # header from being the first thing the user sees.
@@ -892,7 +939,7 @@ class SingleInstance(QObject):
 
     raiseRequested = Signal()
 
-    def __init__(self, socket_path: Path, lock_path: Path, parent: QObject | None = None):
+    def __init__(self, socket_path: Path | str, lock_path: Path, parent: QObject | None = None):
         super().__init__(parent)
         self._socket_path = str(socket_path)
         self._lock_path = str(lock_path)
@@ -902,15 +949,10 @@ class SingleInstance(QObject):
     def claim(self) -> bool:
         """True if this process now owns the lock and is the only instance."""
         Path(self._lock_path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        lock_file = open(self._lock_path, "w")
-        try:
-            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            lock_file.close()
+        if not self._take_lock():
             self._ask_running_instance_to_raise()
             return False
 
-        self._lock_file = lock_file
         # We hold the lock, so any socket file here is ours to replace (a crashed
         # instance leaves one behind).
         QLocalServer.removeServer(self._socket_path)
@@ -919,6 +961,24 @@ class SingleInstance(QObject):
         if server.listen(self._socket_path):
             server.newConnection.connect(self._on_connection)
             self._server = server
+        return True
+
+    def _take_lock(self) -> bool:
+        if fcntl is None:
+            lock = QLockFile(self._lock_path)
+            lock.setStaleLockTime(0)  # never by age; Qt still clears the lock of a dead process
+            if not lock.tryLock(0):
+                return False
+            self._lock_file = lock
+            return True
+
+        lock_file = open(self._lock_path, "w")
+        try:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock_file.close()
+            return False
+        self._lock_file = lock_file
         return True
 
     def _ask_running_instance_to_raise(self) -> None:

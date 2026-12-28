@@ -90,6 +90,7 @@ class FakeMonitorController:
         self.current = current
         self.writes: list[int] = []
         self.configs: list[Config] = []
+        self.returned = False  # a simulated re-docked monitor
         self._adopts = adopts  # value a simulated PowerDevil adoption re-anchors to
 
     def get_current_brightness_pct(self) -> int | None:
@@ -102,6 +103,10 @@ class FakeMonitorController:
     def ramp_to(self, from_pct: int, to_pct: int) -> None:
         self.writes.append(to_pct)
         self.current = to_pct
+
+    def take_display_returned(self) -> bool:
+        returned, self.returned = self.returned, False
+        return returned
 
     def set_config(self, config: Config) -> int | None:
         self.configs.append(config)

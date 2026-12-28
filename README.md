@@ -1,9 +1,9 @@
 # Lunos
 
-Ambient-light brightness daemon for Linux. Reads lux values from a
+Ambient-light brightness daemon for Linux and [Windows](#windows). Reads lux values from a
 [Lunar](https://lunar.fyi)-compatible ESP32 ambient-light sensor's SSE stream and automatically
 adjusts an external monitor's brightness — through KDE Plasma's PowerDevil when available, or
-directly via DDC/CI (`ddcutil`) otherwise.
+directly via DDC/CI (`ddcutil`) otherwise; on Windows through the built-in monitor API.
 
 Not affiliated with or endorsed by Lunar / Alin Panaitiu. Lunos is an independent client that
 talks to the sensor over its openly-documented [ESPHome](https://esphome.io) SSE API (see
@@ -35,6 +35,8 @@ and own yourself.
    live brightness offset without editing Python.
 
 ## Requirements
+
+For Linux; see [Windows](#windows) for the Windows package.
 
 - Linux with `systemd --user` support
 - Python 3.10+
@@ -69,6 +71,33 @@ recreates the venv automatically, so a plain re-run is all that's needed.
 [System tray app](#system-tray-app)). It checks for PySide6 on the *system* interpreter and tells
 you to `sudo dnf install python3-pyside6` rather than pulling a ~150 MB wheel into the venv.
 
+## Windows
+
+A portable folder: no installation, no administrator rights, no open port. Not tested on Windows
+hardware yet.
+
+1. Build it with `windows/build.sh` (on Linux; output: `dist/Lunos-Windows.zip`) and extract the
+   zip on the Windows machine, e.g. to `%LOCALAPPDATA%\Programs`.
+2. Double-click `Lunos.cmd`. The first start downloads the official embeddable Python from
+   python.org into the folder; if that fails, an installed Python 3.10+ is used.
+3. Optional: right-click the tray icon and tick **Start with Windows** (a per-user `Run` entry).
+
+Requirements: 64-bit Windows 10 or 11, an external monitor with DDC/CI switched on in its own menu,
+and the sensor reachable from that machine. The built-in laptop screen is not controlled.
+
+What differs from Linux:
+
+- Daemon and tray app run in **one process** (`lunos_windows.py`), so "Quit Lunos" stops
+  auto-brightness too. There is no control socket.
+- Settings, offset and log live in `%LOCALAPPDATA%\Lunos`. The log is capped at about 2 MB.
+- Desktop notifications are off by default, and the PowerDevil settings are hidden.
+- After undocking, sleep or a sensor outage of more than a minute, the monitor's brightness is
+  taken as a new baseline and the curve is applied again, instead of counting as a manual change.
+- The sensor is contacted directly, not through the system proxy.
+
+If two computers on the same monitor both run Lunos at the same time, each can mistake the other's
+changes for manual ones. Pause one of them.
+
 ## Usage
 
 ```sh
@@ -93,7 +122,8 @@ venv/bin/python3 -m unittest discover -s tests -t . -v   # verbose
 venv/bin/python3 -m unittest tests.test_main             # just the daemon logic
 ```
 
-`tests/test_tray.py` is skipped unless PySide6 is installed. The rest of the tray — SNI
+`tests/test_tray.py` and the tray part of `tests/test_windows.py` are skipped unless PySide6 is
+installed. The Windows tests replace the monitor API with a fake and run on any OS. The rest of the tray — SNI
 registration, DBusMenu rendering, the login race — has no automated coverage at all and is left
 to ordinary use on the desktop it runs on.
 
@@ -169,7 +199,7 @@ Notable fields:
 |---|---|
 | `sensor_url` | SSE endpoint of the ambient-light sensor |
 | `sensor_event_id` | SSE channel id to read lux values from — must match your sensor's actual firmware id (check with `curl -N lunarsensor.local/events`), which can differ from lunar.fyi's generic docs example |
-| `monitor_display` | `ddcutil` display number, if you have more than one monitor (see `ddcutil detect`); only used by the ddcutil backend |
+| `monitor_display` | `ddcutil` display number, if you have more than one monitor (see `ddcutil detect`); only used by the ddcutil backend. On Windows: number or part of the name of the external monitor |
 | `prefer_powerdevil` | Use KDE PowerDevil when available instead of ddcutil directly (see [Design notes](#design-notes)) |
 | `powerdevil_display_label_contains` | Optional substring to pick a specific external display under PowerDevil; defaults to the first non-internal one |
 | `powerdevil_show_osd` | Show Plasma's own brightness OSD for Lunos's automatic changes too (also what makes the brightness applet's slider stay in sync); only used by the PowerDevil backend. When enabled, the desktop notification on brightness change is skipped too, since the OSD already shows it |
@@ -186,7 +216,7 @@ Notable fields:
 | `override_poll_interval_seconds` / `manual_override_tolerance_pct` | How often, and how sensitively, to check for a manual brightness change |
 | `manual_override_cooldown_seconds` | How long to pause auto-adjustment after a manual change is detected |
 | `offset_state_file` | Where the manual-brightness offset is persisted across restarts (see [Design notes](#design-notes)); `None` disables persistence |
-| `notifications_enabled` | Toggle desktop notifications |
+| `notifications_enabled` | Toggle desktop notifications (default: on, off on Windows) |
 | `notification_timeout_ms` | How long a desktop notification stays visible |
 
 ## Design notes
