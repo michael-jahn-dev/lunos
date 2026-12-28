@@ -138,6 +138,14 @@ def make_daemon(monitor: FakeMonitorController | None = None, **overrides) -> ma
     return daemon
 
 
+def setUpModule():
+    """These tests describe the Linux behaviour, also when they run on Windows.
+    The differences are covered in test_windows.py."""
+    patch = mock.patch.object(main, "IS_WINDOWS", False)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 # --------------------------------------------------------------------------- #
 # Bucketed lux -> brightness curve
 # --------------------------------------------------------------------------- #

@@ -7,10 +7,9 @@ hardware answers. The LocalClient tests are skipped unless PySide6 is installed.
 
 from __future__ import annotations
 
-import http.server
 import os
+import sys
 import tempfile
-import threading
 import time
 import unittest
 from dataclasses import replace
@@ -22,6 +21,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import main
 import windows_monitor
 from main import Config
+from tests import fake_sensor
 from tests.test_main import FakeMonitorController, make_daemon
 from windows_monitor import PhysicalMonitor, WindowsDdcBackend
 
@@ -217,27 +217,6 @@ class TestWindowsMode(unittest.TestCase):
         handler.assert_called_once_with("hello", 5)
 
 
-class _FakeSensor(http.server.BaseHTTPRequestHandler):
-    lux = 500.0
-
-    def do_GET(self):
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.end_headers()
-        try:
-            while True:
-                self.wfile.write(
-                    b'event: state\ndata: {"id":"sensor-ambient_light","value":%.1f}\n\n' % type(self).lux
-                )
-                self.wfile.flush()
-                time.sleep(0.02)
-        except OSError:
-            pass
-
-    def log_message(self, *args):
-        pass
-
-
 @unittest.skipIf(lunos_windows is None, "PySide6 not installed")
 class TestSingleProcessApp(unittest.TestCase):
     """The whole app minus the ctypes layer: sensor stream -> daemon thread -> monitor -> tray."""
@@ -251,9 +230,7 @@ class TestSingleProcessApp(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.dir = Path(directory.name)
 
-        sensor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FakeSensor)
-        sensor.daemon_threads = True
-        threading.Thread(target=sensor.serve_forever, daemon=True).start()
+        sensor = fake_sensor.start()
         self.addCleanup(sensor.server_close)
         self.addCleanup(sensor.shutdown)
 
@@ -332,6 +309,30 @@ class TestSingleProcessApp(unittest.TestCase):
             self.assertTrue(first.claim())
             self.assertFalse(second.claim())
             first._lock_file.unlock()
+
+
+@unittest.skipUnless(sys.platform == "win32", "needs Windows")
+class TestOnRealWindows(unittest.TestCase):
+    """The parts no fake can stand in for: DLL bindings and registry."""
+
+    def test_monitor_api_calls_succeed(self):
+        # A CI machine has no DDC/CI monitor, so this proves the bindings, not a brightness change.
+        api = windows_monitor.WindowsMonitorApi()
+        for monitor in api.physical_monitors():
+            self.assertIsInstance(monitor.description, str)
+            api.read_vcp(monitor.handle, windows_monitor.VCP_BRIGHTNESS_CODE)
+            api.release(monitor.handle)
+
+    @unittest.skipIf(lunos_windows is None, "PySide6 not installed")
+    def test_autostart_can_be_switched_on_and_off(self):
+        with mock.patch.object(lunos_windows, "RUN_VALUE", "LunosTest"):
+            self.addCleanup(lunos_windows.set_autostart, False)
+            self.assertFalse(lunos_windows.autostart_enabled())
+            lunos_windows.set_autostart(True)
+            self.assertTrue(lunos_windows.autostart_enabled())
+            lunos_windows.set_autostart(False)
+            self.assertFalse(lunos_windows.autostart_enabled())
+            lunos_windows.set_autostart(False)  # already off: no error
 
 
 if __name__ == "__main__":

@@ -73,8 +73,8 @@ you to `sudo dnf install python3-pyside6` rather than pulling a ~150 MB wheel in
 
 ## Windows
 
-A portable folder: no installation, no administrator rights, no open port. Not tested on Windows
-hardware yet.
+A portable folder: no installation, no administrator rights, no open port. Not tested Not tested with a
+real monitor on Windows yet.
 
 1. Build it with `windows/build.sh` (on Linux; output: `dist/Lunos-Windows.zip`) and extract the
    zip on the Windows machine, e.g. to `%LOCALAPPDATA%\Programs`.
@@ -121,6 +121,9 @@ venv/bin/python3 -m unittest discover -s tests -t .      # everything
 venv/bin/python3 -m unittest discover -s tests -t . -v   # verbose
 venv/bin/python3 -m unittest tests.test_main             # just the daemon logic
 ```
+
+GitHub Actions runs the suite on Linux and Windows for every pull request, and also starts the
+packaged Windows version against a fake sensor.
 
 `tests/test_tray.py` and the tray part of `tests/test_windows.py` are skipped unless PySide6 is
 installed. The Windows tests replace the monitor API with a fake and run on any OS. The rest of the tray — SNI

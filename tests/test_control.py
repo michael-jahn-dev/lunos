@@ -16,12 +16,16 @@ import json
 import os
 import queue
 import socket
+import socketserver
 import stat
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 from unittest import mock
+
+if not hasattr(socketserver, "ThreadingUnixStreamServer"):
+    raise unittest.SkipTest("the control socket needs Unix sockets; Lunos on Windows does without it")
 
 import control
 from tests.test_main import FakeMonitorController, make_daemon

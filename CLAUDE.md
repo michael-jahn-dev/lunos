@@ -13,7 +13,7 @@ Lunos reads lux values from a Lunar-compatible ESP32 ambient-light sensor over i
 - `lunos_windows.py` — the Windows entry point: daemon thread + tray in one process. `LocalClient` replaces `DaemonClient` and calls `Daemon.dispatch()` directly.
 - `windows/` — `build.sh` (portable zip), `Lunos.cmd` (launcher, fetches Python on first start), end-user `README.txt`.
 
-Tests live in `tests/` (stdlib `unittest`): `test_main.py` (daemon logic), `test_control.py` (socket protocol), `test_tray.py` (skipped unless PySide6 is installed), `test_windows.py` (runs on any OS with a fake monitor API).
+Tests live in `tests/` (stdlib `unittest`): `test_main.py` (daemon logic), `test_control.py` (socket protocol), `test_tray.py` (skipped unless PySide6 is installed), `test_windows.py` (runs on any OS with a fake monitor API). `fake_sensor.py` is a stand-in for the ESP32, also usable by hand. CI (`.github/workflows/tests.yml`) runs the suite on Linux and Windows for every PR, and starts the built Windows package against the fake sensor.
 
 ## Commands
 
@@ -30,7 +30,7 @@ venv/bin/python3 -m unittest discover -s tests -t .   # run all unit tests (from
 socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/lunos/control.sock   # drive the control socket by hand
 ```
 
-There is no build or lint tooling. `install.sh` is idempotent: it reuses an existing `venv/` (recreating it if it was built for a different Python minor version or its deps don't import — e.g. after a Fedora upgrade), rewrites the unit files, and restarts the services each run — so re-running it also applies changes to `main.py`.
+There is no lint tooling, and nothing to build except the Windows package. `install.sh` is idempotent: it reuses an existing `venv/` (recreating it if it was built for a different Python minor version or its deps don't import — e.g. after a Fedora upgrade), rewrites the unit files, and restarts the services each run — so re-running it also applies changes to `main.py`.
 
 **Run the tests after every change** (`venv/bin/python3 -m unittest discover -s tests -t .`, from the repo root — `-t .` is what keeps `import main` working) and confirm they pass before considering the change done. The tests use fakes for the monitor and sensor, so they need no hardware, `busctl`, or `ddcutil` — but they do import `main`, so run them through the venv (which has `requests`/`sseclient`). When you change or add behavior, add or update the corresponding test in the same edit.
 
@@ -47,7 +47,7 @@ The frozen `Config` dataclass at the top of `main.py` is the **schema, the defau
 
 `Daemon` (in `main.py`) owns the reconnect loop around the SSE generator, feeding a filter → bucket-selection → backend pipeline. Key seams:
 
-- **Backends (`MonitorController`)** — brightness is applied through one of two interchangeable backends chosen by `MonitorController._select_backend()`:
+- **Backends (`MonitorController`)** — brightness is applied through one of two interchangeable backends chosen by `MonitorController._select_backend()` (on Windows always the third, `WindowsDdcBackend`):
   - `PowerDevilBackend` (preferred when `prefer_powerdevil` and detected): talks to KDE Plasma 6's `org.kde.ScreenBrightness` D-Bus service **via the `busctl` CLI** (not a Python D-Bus binding — deliberate, to avoid a dependency needed on only one path). Going through PowerDevil keeps Plasma's own slider/OSD in sync and avoids two programs racing over DDC/CI. `supports_ramping = False` because PowerDevil already debounces its own writes.
   - `DdcutilBackend`: shells out to `ddcutil setvcp/getvcp 10` (VCP code 10 = brightness). `supports_ramping = True`; Lunos does its own capped ramp (`ramp_to`) since raw ddcutil doesn't debounce.
   - `ramp_to()` branches on `backend.supports_ramping`: one instant call on PowerDevil, a bounded staircase (≤ `max_transition_steps`) on ddcutil.

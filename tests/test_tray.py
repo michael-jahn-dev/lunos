@@ -13,6 +13,7 @@ unit test can stand in for a real Plasma session.
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -100,17 +101,24 @@ class TestSingleInstance(unittest.TestCase):
         self.socket = Path(self._dir.name) / "tray.sock"
         self.lock = Path(self._dir.name) / "tray.lock"
 
+    @staticmethod
+    def _release(instance: SingleInstance) -> None:
+        """What the OS does when the process dies."""
+        lock = instance._lock_file
+        if lock is not None:
+            lock.unlock() if hasattr(lock, "unlock") else lock.close()
+
     def _instance(self) -> SingleInstance:
         return SingleInstance(self.socket, self.lock)
 
     def test_first_claim_wins(self):
         first = self._instance()
-        self.addCleanup(lambda: first._lock_file and first._lock_file.close())
+        self.addCleanup(self._release, first)
         self.assertTrue(first.claim())
 
     def test_second_claim_is_refused_while_the_first_holds_the_lock(self):
         first = self._instance()
-        self.addCleanup(lambda: first._lock_file and first._lock_file.close())
+        self.addCleanup(self._release, first)
         self.assertTrue(first.claim())
         self.assertFalse(self._instance().claim())
 
@@ -119,15 +127,16 @@ class TestSingleInstance(unittest.TestCase):
         # must not lock the user out of their own tray.
         first = self._instance()
         self.assertTrue(first.claim())
-        first._lock_file.close()
+        self._release(first)
 
         second = self._instance()
-        self.addCleanup(lambda: second._lock_file and second._lock_file.close())
+        self.addCleanup(self._release, second)
         self.assertTrue(second.claim())
 
+    @unittest.skipIf(sys.platform == "win32", "a named pipe there, not a file")
     def test_claiming_creates_the_raise_socket(self):
         instance = self._instance()
-        self.addCleanup(lambda: instance._lock_file and instance._lock_file.close())
+        self.addCleanup(self._release, instance)
         instance.claim()
         self.assertTrue(self.socket.exists())
 
