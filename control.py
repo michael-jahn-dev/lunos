@@ -140,7 +140,6 @@ class _Handler(socketserver.StreamRequestHandler):
                 continue
 
             if command == "subscribe":
-                self._send({"ok": True, "subscribed": True, "state": server.app.snapshot()})
                 self._push_snapshots(server)
                 return
 
@@ -156,8 +155,11 @@ class _Handler(socketserver.StreamRequestHandler):
         """After `subscribe` the connection is push-only: the client stops being read
         and gets one state object per daemon loop iteration until it goes away."""
         updates: queue.Queue = queue.Queue(maxsize=SUBSCRIBER_QUEUE_SIZE)
+        # Register before acknowledging: a state published right after the client reads the
+        # acknowledgement would otherwise be lost.
         server.add_subscriber(updates)
         try:
+            self._send({"ok": True, "subscribed": True, "state": server.app.snapshot()})
             while True:
                 state = updates.get()
                 if state is _SHUTDOWN:
