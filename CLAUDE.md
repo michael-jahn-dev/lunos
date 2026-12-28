@@ -10,7 +10,7 @@ Lunos reads lux values from a Lunar-compatible ESP32 ambient-light sensor over i
 - `control.py` — the control socket (stdlib-only IPC surface the tray talks to). Imported by `main.py`; imports nothing from it.
 - `tray.py` — the optional PySide6 tray app. A pure client: it imports nothing from `main.py`/`control.py` and learns everything over the wire.
 
-Tests live in `tests/` (stdlib `unittest`): `test_main.py` (daemon logic), `test_control.py` (socket protocol), `test_tray.py` (skipped unless PySide6 is installed).
+Tests live in `tests/` (stdlib `unittest`): `test_main.py` (daemon logic), `test_control.py` (socket protocol), `test_tray.py` (skipped unless PySide6 is installed). CI (`.github/workflows/tests.yml`) runs all of them for every PR.
 
 ## Commands
 
