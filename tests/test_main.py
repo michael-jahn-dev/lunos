@@ -137,6 +137,14 @@ def make_daemon(monitor: FakeMonitorController | None = None, **overrides) -> ma
 # Bucketed lux -> brightness curve
 # --------------------------------------------------------------------------- #
 
+class TestNotify(unittest.TestCase):
+    def test_a_missing_notify_send_is_harmless(self):
+        # Typical for a machine without a desktop.
+        with mock.patch.object(main.subprocess, "run", side_effect=FileNotFoundError("notify-send")) as run:
+            main.notify("hello", replace(Config(), notifications_enabled=True))
+        run.assert_called_once()
+
+
 class TestNearestBucketForPct(unittest.TestCase):
     BUCKETS = Config().buckets  # targets: 5, 20, 35, 50, 65, 80, 100
 

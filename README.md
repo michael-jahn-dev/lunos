@@ -52,6 +52,7 @@ and own yourself.
 ```sh
 ./install.sh                # daemon only
 ./install.sh --with-tray    # daemon + system tray app (needs python3-pyside6)
+./install.sh --headless     # daemon on a machine without a desktop, e.g. a Raspberry Pi
 ```
 
 This creates a Python venv in `venv/`, installs the dependencies from `requirements.txt`, and
@@ -68,6 +69,26 @@ recreates the venv automatically, so a plain re-run is all that's needed.
 `--with-tray` additionally installs `lunos-tray.service` and a `.desktop` entry (see
 [System tray app](#system-tray-app)). It checks for PySide6 on the *system* interpreter and tells
 you to `sudo dnf install python3-pyside6` rather than pulling a ~150 MB wheel into the venv.
+
+### On a Raspberry Pi or another machine without a desktop
+
+Many monitors accept DDC/CI commands on an input that is not currently shown. A small computer on
+a spare input can then control the brightness for whatever is connected to the others, such as a
+laptop you can't install anything on. Not tested on hardware yet.
+
+```sh
+sudo apt install git ddcutil i2c-tools python3-venv
+git clone https://github.com/michael-jahn-dev/lunos.git
+cd lunos
+./install.sh --headless
+```
+
+`--headless` uses `sudo` to load the `i2c-dev` kernel module at boot, add your user to the `i2c`
+group (takes effect after a restart) and let the service run without anyone logged in.
+
+Check with `ddcutil detect` that the monitor is found. Connect the HDMI cable before switching the
+Pi on. Let only one computer at a time run Lunos for the same monitor: two of them mistake each
+other's changes for manual ones.
 
 ## Usage
 
