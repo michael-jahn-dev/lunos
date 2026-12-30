@@ -174,7 +174,12 @@ echo ""
 echo "Lunos is running. Check status with:"
 echo "  systemctl --user status lunos.service"
 echo "Watch logs live with:"
-echo "  journalctl --user -u lunos.service -f"
+if [ "$HEADLESS" = "1" ]; then
+    # Raspberry Pi OS found no journal files for `journalctl --user` (seen on a Zero 2 W)
+    echo "  sudo journalctl _SYSTEMD_USER_UNIT=lunos.service -f"
+else
+    echo "  journalctl --user -u lunos.service -f"
+fi
 
 if [ "$WITH_TRAY" = "1" ]; then
     echo ""

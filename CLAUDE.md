@@ -59,6 +59,7 @@ The frozen `Config` dataclass at the top of `main.py` is the **schema, the defau
 
 - `sensor_event_id` (default `sensor-ambient_light`) must match the *device's actual firmware id*, which differs from lunar.fyi's generic docs example. Verify against a real device with `curl -N lunarsensor.local/events`.
 - Without a login session (`--headless`), ddcutil's own `uaccess` udev rule grants nothing: a service only reaches `/dev/i2c-*` through the `i2c` group, and only after a restart.
+- `journalctl --user` finds no journal files on Raspberry Pi OS; use `sudo journalctl _SYSTEMD_USER_UNIT=lunos.service` there.
 - `sensor_server.py` must keep sending `sensor-ambient_light` as its id (the default of `sensor_event_id`), and plain text rather than JSON for problems, which the daemon then logs.
 - Backend selection, ramping, and OSD/notification suppression all key off the backend type — when touching one, check `MonitorController.shows_native_osd` and the `supports_ramping` flags stay consistent. `set_config()` must forward to **the backend instance** too: `monitor_display` and `powerdevil_show_osd` are read there, so a swap that stops at the controller makes those two settings silently do nothing.
 - The startup path re-anchors `current_bucket_index` to the monitor's *actual* current brightness (`nearest_bucket_index_for_pct`), not a fixed default — don't reintroduce a hardcoded starting bucket. Same re-anchoring is required after a bucket-table change or a backend switch.

@@ -75,7 +75,8 @@ you to `sudo dnf install python3-pyside6` rather than pulling a ~150 MB wheel in
 
 Many monitors accept DDC/CI commands on an input that is not currently shown. A small computer on
 a spare input can then control the brightness for whatever is connected to the others, such as a
-laptop you can't install anything on. Not tested on hardware yet.
+laptop you can't install anything on. Tested with a Raspberry Pi Zero 2 W and a Philips Evnia
+32M2N8900.
 
 ```sh
 sudo apt install git ddcutil i2c-tools python3-venv
@@ -86,6 +87,9 @@ cd lunos
 
 `--headless` uses `sudo` to load the `i2c-dev` kernel module at boot, add your user to the `i2c`
 group (takes effect after a restart) and let the service run without anyone logged in.
+
+To follow the log, use `sudo journalctl _SYSTEMD_USER_UNIT=lunos.service -f`; on Raspberry Pi OS,
+`journalctl --user` may only answer "No journal files were found".
 
 Check with `ddcutil detect` that the monitor is found. Connect the HDMI cable before switching the
 Pi on. Let only one computer at a time run Lunos for the same monitor: two of them mistake each
