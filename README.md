@@ -44,7 +44,8 @@ and own yourself.
   - [`ddcutil`](https://www.ddcutil.com/) installed, for every other desktop (or no desktop)
 - A Lunar-compatible ambient-light sensor (ESP32/ESP8266 + TSL2591) on the same network,
   reachable at `lunarsensor.local` — see [lunar.fyi/sensor](https://lunar.fyi/sensor) for
-  flashing/pairing instructions
+  flashing/pairing instructions. Or a Raspberry Pi with a TSL2591, see
+  [Raspberry Pi as the sensor](#raspberry-pi-as-the-sensor)
 - `notify-send` (optional) for desktop notifications on brightness changes
 
 ## Installation
@@ -94,6 +95,37 @@ Check with `ddcutil detect` that the monitor is found. Connect the HDMI cable be
 Pi on. Let only one computer at a time run Lunos for the same monitor: two of them mistake each
 other's changes for manual ones.
 
+### Raspberry Pi as the sensor
+
+A Raspberry Pi with a TSL2591 can take the place of the ESP32. `sensor_server.py` reads the sensor
+and serves it over the same kind of stream. Not tested on hardware yet.
+
+Wire the sensor while the Pi has no power:
+
+| TSL2591 | Pin on the Pi |
+|---|---|
+| VIN | 1 (3.3 V) |
+| SDA | 3 |
+| SCL | 5 |
+| GND | 6 |
+
+Then, on the Pi (Raspberry Pi OS):
+
+```sh
+sudo apt install git
+git clone https://github.com/michael-jahn-dev/lunos.git
+cd lunos
+./install-sensor.sh                  # enables I2C, registers + starts lunos-sensor.service (uses sudo)
+python3 sensor_server.py --once      # prints one reading, to check the wiring
+```
+
+Restart the Pi if the script asks for it. To follow the log, use
+`sudo journalctl _SYSTEMD_USER_UNIT=lunos-sensor.service -f`; on Raspberry Pi OS,
+`journalctl --user` may only answer "No journal files were found". Finally set `sensor_url` in Lunos to
+`http://<hostname of the Pi>.local:8080/events`. `sensor_event_id` stays at its default.
+
+Like the ESP32, the Pi serves the readings to everyone on the network, without a password.
+
 ## Usage
 
 ```sh
@@ -108,7 +140,7 @@ systemctl --user status lunos-tray.service # same for the tray app, if installed
 ## Tests
 
 The core logic (bucket curve, median filter, manual-override guard, ramping, the config overlay,
-the apply matrix) and the control socket are covered by a `unittest` suite in `tests/`. It uses
+the apply matrix), the control socket and the Raspberry Pi sensor are covered by a `unittest` suite in `tests/`. It uses
 fakes for the monitor and sensor, so no hardware, `busctl`, or `ddcutil` is needed. Run it from the
 repo root with the project venv (the tests import `main`, which pulls in `requests`/`sseclient`):
 
