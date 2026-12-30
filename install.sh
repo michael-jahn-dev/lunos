@@ -13,19 +13,57 @@ DESKTOP_FILE="$DESKTOP_DIR/dev.michaeljahn.Lunos.desktop"
 # The tray app is optional and runs on the *system* interpreter with the distro's
 # PySide6, so the daemon's venv never has to carry a ~150 MB Qt dependency.
 WITH_TRAY=0
+# For a machine nobody logs in to, e.g. a Raspberry Pi behind the monitor
+HEADLESS=0
 for arg in "$@"; do
     case "$arg" in
         --with-tray) WITH_TRAY=1 ;;
+        --headless) HEADLESS=1 ;;
         -h|--help)
-            echo "Usage: $0 [--with-tray]"
+            echo "Usage: $0 [--with-tray | --headless]"
             echo "  --with-tray   also install the system tray app (needs python3-pyside6)"
+            echo "  --headless    set up a machine without a desktop, e.g. a Raspberry Pi: monitor access"
+            echo "                over ddcutil and start at boot (uses sudo)"
             exit 0
             ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
 
+if [ "$WITH_TRAY" = "1" ] && [ "$HEADLESS" = "1" ]; then
+    echo "--with-tray and --headless cannot be combined" >&2
+    exit 2
+fi
+
 echo "Project directory: $PROJECT_DIR"
+
+NEEDS_REBOOT=0
+if [ "$HEADLESS" = "1" ]; then
+    if ! command -v ddcutil >/dev/null 2>&1; then
+        echo "" >&2
+        echo "Without a desktop Lunos needs ddcutil to reach the monitor. Install it with:" >&2
+        echo "  sudo apt install ddcutil" >&2
+        exit 1
+    fi
+
+    echo "Setting up monitor access and start at boot (sudo)..."
+    # ddcutil's own udev rule only grants access to whoever sits in front of the machine,
+    # never to a service. The i2c group is what works without a login session.
+    echo "i2c-dev" | sudo tee /etc/modules-load.d/lunos-i2c.conf >/dev/null
+    sudo modprobe i2c-dev
+    if ! getent group i2c >/dev/null; then
+        echo "The group i2c does not exist. Install i2c-tools, which creates it, and try again." >&2
+        exit 1
+    fi
+    LUNOS_USER="$(id -un)"
+    # `id -nG` without a name lists the groups of this session, which is what the service gets
+    if ! id -nG | tr ' ' '\n' | grep -qx i2c; then
+        sudo usermod -aG i2c "$LUNOS_USER"
+        NEEDS_REBOOT=1
+    fi
+    # Lets the user service start at boot and keep running without anyone logged in
+    sudo loginctl enable-linger "$LUNOS_USER"
+fi
 
 # A venv is tied to the Python minor version it was created with. After a distro
 # upgrade (e.g. Fedora 45: 3.14 -> 3.15) the old venv still exists but its packages
@@ -143,4 +181,10 @@ if [ "$WITH_TRAY" = "1" ]; then
     echo "Tray app installed. Check it with:"
     echo "  systemctl --user status lunos-tray.service"
     echo "On GNOME the icon also needs: sudo dnf install gnome-shell-extension-appindicator"
+fi
+
+if [ "$NEEDS_REBOOT" = "1" ]; then
+    echo ""
+    echo "Lunos has no access to the monitor yet: the new i2c group only applies after a restart."
+    echo "  sudo reboot"
 fi

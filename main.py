@@ -566,10 +566,13 @@ def log(message: str) -> None:
 def notify(message: str, config: Config) -> None:
     if not config.notifications_enabled:
         return
-    subprocess.run(
-        ["notify-send", "-t", str(config.notification_timeout_ms), "-i", "info", "-a", "Lunos", "Lunos", message],
-        check=False,
-    )
+    try:
+        subprocess.run(
+            ["notify-send", "-t", str(config.notification_timeout_ms), "-i", "info", "-a", "Lunos", "Lunos", message],
+            check=False,
+        )
+    except FileNotFoundError:
+        pass  # optional; without this the error would surface as a lost sensor connection
 
 
 # --------------------------------------------------------------------------- #
