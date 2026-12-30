@@ -4,19 +4,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Lunos reads lux values from a Lunar-compatible ESP32 ambient-light sensor over its SSE stream and drives an external monitor's brightness to match. Three top-level modules, no package structure:
+Lunos reads lux values from a Lunar-compatible ESP32 ambient-light sensor over its SSE stream and drives an external monitor's brightness to match. Four top-level modules, no package structure:
 
 - `main.py` — the daemon: config schema + overlay, backends, filtering, the `Daemon` loop. This is where the behavior lives.
 - `control.py` — the control socket (stdlib-only IPC surface the tray talks to). Imported by `main.py`; imports nothing from it.
 - `tray.py` — the optional PySide6 tray app. A pure client: it imports nothing from `main.py`/`control.py` and learns everything over the wire.
+- `sensor_server.py` — optional, runs on a Raspberry Pi instead of the ESP32: reads a TSL2591 over I2C and serves the SSE stream the daemon expects. Stdlib only and imports nothing from the other modules, because it is deployed without the venv.
 
-Tests live in `tests/` (stdlib `unittest`): `test_main.py` (daemon logic), `test_control.py` (socket protocol), `test_tray.py` (skipped unless PySide6 is installed). CI (`.github/workflows/tests.yml`) runs all of them for every PR.
+Tests live in `tests/` (stdlib `unittest`): `test_main.py` (daemon logic), `test_control.py` (socket protocol), `test_sensor_server.py` (Raspberry Pi sensor, against a simulated chip), `test_tray.py` (skipped unless PySide6 is installed). CI (`.github/workflows/tests.yml`) runs all of them for every PR.
 
 ## Commands
 
 ```sh
 ./install.sh                                     # create venv/, pip install requirements, register + (re)start the systemd user service
 ./install.sh --with-tray                         # ...plus lunos-tray.service and the .desktop file (needs system python3-pyside6)
+./install-sensor.sh                              # on a Raspberry Pi with a TSL2591: enable I2C, register + (re)start lunos-sensor.service
 venv/bin/python3 main.py                         # run the daemon in the foreground (useful for iterating; watch stdout logs)
 python3 tray.py                                  # run the tray app in the foreground (system interpreter, not the venv)
 systemctl --user status lunos.service            # service status
@@ -55,6 +57,7 @@ The frozen `Config` dataclass at the top of `main.py` is the **schema, the defau
 ## Gotchas
 
 - `sensor_event_id` (default `sensor-ambient_light`) must match the *device's actual firmware id*, which differs from lunar.fyi's generic docs example. Verify against a real device with `curl -N lunarsensor.local/events`.
+- `sensor_server.py` must keep sending `sensor-ambient_light` as its id (the default of `sensor_event_id`), and plain text rather than JSON for problems, which the daemon then logs.
 - Backend selection, ramping, and OSD/notification suppression all key off the backend type — when touching one, check `MonitorController.shows_native_osd` and the `supports_ramping` flags stay consistent. `set_config()` must forward to **the backend instance** too: `monitor_display` and `powerdevil_show_osd` are read there, so a swap that stops at the controller makes those two settings silently do nothing.
 - The startup path re-anchors `current_bucket_index` to the monitor's *actual* current brightness (`nearest_bucket_index_for_pct`), not a fixed default — don't reintroduce a hardcoded starting bucket. Same re-anchoring is required after a bucket-table change or a backend switch.
 - `run()` only acts on *bucket transitions*, so anything else that changes the target (an offset change, a new curve) must set `Daemon._target_dirty` or it silently does nothing until the light changes.
