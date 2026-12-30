@@ -58,7 +58,8 @@ echo ""
 echo "The sensor service is installed. Set this as sensor_url in Lunos:"
 echo "  http://$(hostname).local:$PORT/events"
 echo "Watch its log with:"
-echo "  journalctl --user -u lunos-sensor.service -f"
+# Not `journalctl --user`: Raspberry Pi OS found no journal files for it (seen on a Zero 2 W)
+echo "  sudo journalctl _SYSTEMD_USER_UNIT=lunos-sensor.service -f"
 
 if [ "$NEEDS_REBOOT" = "1" ]; then
     echo ""

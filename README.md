@@ -94,7 +94,9 @@ cd lunos
 python3 sensor_server.py --once      # prints one reading, to check the wiring
 ```
 
-Restart the Pi if the script asks for it. Finally set `sensor_url` in Lunos to
+Restart the Pi if the script asks for it. To follow the log, use
+`sudo journalctl _SYSTEMD_USER_UNIT=lunos-sensor.service -f`; on Raspberry Pi OS,
+`journalctl --user` may only answer "No journal files were found". Finally set `sensor_url` in Lunos to
 `http://<hostname of the Pi>.local:8080/events`. `sensor_event_id` stays at its default.
 
 Like the ESP32, the Pi serves the readings to everyone on the network, without a password.
