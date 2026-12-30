@@ -18,6 +18,7 @@ Tests live in `tests/` (stdlib `unittest`): `test_main.py` (daemon logic), `test
 ```sh
 ./install.sh                                     # create venv/, pip install requirements, register + (re)start the systemd user service
 ./install.sh --with-tray                         # ...plus lunos-tray.service and the .desktop file (needs system python3-pyside6)
+./install.sh --headless                          # ...for a machine without a desktop: i2c group, i2c-dev module, linger (uses sudo)
 ./install-sensor.sh                              # on a Raspberry Pi with a TSL2591: enable I2C, register + (re)start lunos-sensor.service
 venv/bin/python3 main.py                         # run the daemon in the foreground (useful for iterating; watch stdout logs)
 python3 tray.py                                  # run the tray app in the foreground (system interpreter, not the venv)
@@ -57,6 +58,7 @@ The frozen `Config` dataclass at the top of `main.py` is the **schema, the defau
 ## Gotchas
 
 - `sensor_event_id` (default `sensor-ambient_light`) must match the *device's actual firmware id*, which differs from lunar.fyi's generic docs example. Verify against a real device with `curl -N lunarsensor.local/events`.
+- Without a login session (`--headless`), ddcutil's own `uaccess` udev rule grants nothing: a service only reaches `/dev/i2c-*` through the `i2c` group, and only after a restart.
 - `sensor_server.py` must keep sending `sensor-ambient_light` as its id (the default of `sensor_event_id`), and plain text rather than JSON for problems, which the daemon then logs.
 - Backend selection, ramping, and OSD/notification suppression all key off the backend type — when touching one, check `MonitorController.shows_native_osd` and the `supports_ramping` flags stay consistent. `set_config()` must forward to **the backend instance** too: `monitor_display` and `powerdevil_show_osd` are read there, so a swap that stops at the controller makes those two settings silently do nothing.
 - The startup path re-anchors `current_bucket_index` to the monitor's *actual* current brightness (`nearest_bucket_index_for_pct`), not a fixed default — don't reintroduce a hardcoded starting bucket. Same re-anchoring is required after a bucket-table change or a backend switch.
