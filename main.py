@@ -104,6 +104,11 @@ class Config:
     notifications_enabled: bool = True   # show a desktop notification (via notify-send) on brightness changes
     notification_timeout_ms: int = 10000  # how long a desktop notification stays visible
 
+    # Web page and curl endpoints for brighter/darker (web.py), for computers that share the
+    # monitor but don't run Lunos. Off by default: it has no login, so it is open to the network.
+    web_enabled: bool = False
+    web_port: int = 8090
+
     # Overlapping (min_lux, max_lux, brightness_pct) buckets mapping ambient light to a target
     # brightness. The overlap is intentional: it's what gives hysteresis "for free", the same way
     # Windows 11's default ambient light response curve avoids flicker without a separately tuned
@@ -320,6 +325,17 @@ FIELD_SPECS: dict[str, FieldSpec] = {
         minimum=0, maximum=600000, step=500, unit="ms",
         help="How long a notification stays on screen. Some notification daemons enforce their own "
              "limits and ignore this.",
+    ),
+    "web_enabled": FieldSpec(
+        "bool", "web", "Web control", apply="restart",
+        help="Serve a small page with Brighter, Darker and Automatic, for other computers that use "
+             "the same monitor. There is no login: everyone on your network can open it. It cannot "
+             "change any settings.",
+    ),
+    "web_port": FieldSpec(
+        "int", "web", "Web control port", apply="restart",
+        minimum=1024, maximum=65535, step=1,
+        help="The port the page is served on, e.g. http://lunos-pi.local:8090/.",
     ),
 }
 
@@ -1209,7 +1225,7 @@ def read_ambient_lux_values(config: Config):
 # Main loop
 # --------------------------------------------------------------------------- #
 
-PROTOCOL_VERSION = 1  # bumped when the command set or the state snapshot changes shape
+PROTOCOL_VERSION = 2  # bumped when the command set or the state snapshot changes shape
 
 COMMAND_DRAIN_SLICE_SECONDS = 0.25  # how finely the reconnect wait is chopped up to stay responsive
 
@@ -1319,6 +1335,13 @@ class Daemon:
             self.submit("set_offset", {"offset_pct": offset})
             return {"ok": True, "state": self.snapshot()}
 
+        if name == "adjust_brightness":
+            step = payload.get("step_pct")
+            if isinstance(step, bool) or not isinstance(step, int) or step == 0 or not -99 <= step <= 99:
+                return {"ok": False, "error": "adjust_brightness needs an integer \"step_pct\" between -99 and 99, not 0"}
+            self.submit("adjust_brightness", {"step_pct": step})
+            return {"ok": True, "state": self.snapshot()}
+
         if name in ("pause", "resume", "reload_config", "restart"):
             seconds = payload.get("seconds")
             if name == "pause" and seconds is not None:
@@ -1353,6 +1376,8 @@ class Daemon:
             self._paused = False
             self._target_dirty = True
             log(f"Manual brightness offset set to {self.override_guard.offset_pct:+d}%")
+        elif name == "adjust_brightness":
+            self._adjust_brightness(payload["step_pct"])
         elif name == "pause":
             seconds = payload.get("seconds")
             if seconds:
@@ -1372,6 +1397,32 @@ class Daemon:
         elif name == "restart":
             log("Restart requested; exiting so the service manager restarts us")
             self._stop_requested = True
+
+    def _adjust_brightness(self, step_pct: int) -> None:
+        """
+        Moves the brightness by a step from where it really is, and keeps the result as the
+        standing offset. Unlike a computer's own brightness keys, this cannot jump: those step
+        from a value the computer cached before Lunos last changed the monitor.
+        """
+        buckets = self.config.buckets
+        # The bucket the light selects now, not the last applied one: they differ while a
+        # cooldown or pause holds the brightness, and the offset is added to the former.
+        bucket_index = self.current_bucket_index
+        if self._median_lux is not None:
+            bucket_index = select_bucket_index(buckets, self._median_lux, bucket_index)
+        bucket_pct = buckets[bucket_index].brightness_pct
+
+        # With a change still waiting for the next reading, step from that one - otherwise
+        # several quick key presses would count as one.
+        start_pct = bucket_pct + self.override_guard.offset_pct if self._target_dirty else self.current_pct
+        lowest = self.config.min_brightness_pct
+        start_pct = max(lowest, min(100, start_pct))
+        target_pct = max(lowest, min(100, start_pct + step_pct))
+
+        self.override_guard.set_offset(target_pct - bucket_pct)
+        self._paused = False
+        self._target_dirty = True
+        log(f"Brightness step {step_pct:+d}%: {start_pct}% -> {target_pct}% (Offset: {self.override_guard.offset_pct:+d}%)")
 
     def apply_config(self, new_config: Config) -> None:
         """
@@ -1591,9 +1642,12 @@ def run(config: Config) -> None:
 
 if __name__ == "__main__":
     import control
+    import web
 
     daemon = Daemon(load_config())
     server = control.serve(daemon)  # optional: the daemon runs on without a control socket
+    if daemon.config.web_enabled:
+        web.serve(daemon, daemon.config.web_port)
     try:
         daemon.run()
     finally:

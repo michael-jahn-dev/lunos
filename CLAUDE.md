@@ -4,13 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Lunos reads lux values from a Lunar-compatible ESP32 ambient-light sensor over its SSE stream and drives an external monitor's brightness to match. Three top-level modules, no package structure:
+Lunos reads lux values from a Lunar-compatible ESP32 ambient-light sensor over its SSE stream and drives an external monitor's brightness to match. Four top-level modules, no package structure:
 
 - `main.py` — the daemon: config schema + overlay, backends, filtering, the `Daemon` loop. This is where the behavior lives.
 - `control.py` — the control socket (stdlib-only IPC surface the tray talks to). Imported by `main.py`; imports nothing from it.
+- `web.py` — the optional web control (brighter/darker page and curl endpoints for computers that don't run Lunos). Same rules as `control.py`: stdlib-only, imports nothing from `main.py`.
 - `tray.py` — the optional PySide6 tray app. A pure client: it imports nothing from `main.py`/`control.py` and learns everything over the wire.
 
-Tests live in `tests/` (stdlib `unittest`): `test_main.py` (daemon logic), `test_control.py` (socket protocol), `test_tray.py` (skipped unless PySide6 is installed). CI (`.github/workflows/tests.yml`) runs all of them for every PR.
+Tests live in `tests/` (stdlib `unittest`): `test_main.py` (daemon logic), `test_control.py` (socket protocol), `test_web.py` (web control), `test_tray.py` (skipped unless PySide6 is installed). CI (`.github/workflows/tests.yml`) runs all of them for every PR.
 
 ## Commands
 
@@ -38,7 +39,7 @@ The frozen `Config` dataclass at the top of `main.py` is the **schema, the defau
 - Adding a `Config` field **requires** a matching entry in `FIELD_SPECS` (type, range, unit, section, and `apply` class). A test asserts the two stay in sync. That one table drives validation, the apply matrix, and the settings window the tray generates from `get_schema`.
 - **The daemon is the only writer of `config.json`.** The tray never writes it; it sends `set_config` and the daemon validates → applies → persists atomically (write-then-`os.replace`, same as `_save_offset()`). Don't add a second writer.
 - All validation is server-side, in `coerce_config_value()`: whitelist against `FIELD_SPECS`, type- and range-check, never `setattr` an arbitrary key. The tray's own checks are a convenience only.
-- `apply` classes: `hot` (visible next loop iteration), `reconnect` (sensor fields — the running `read_ambient_lux_values()` generator captured the old `Config`, so the stream must be re-opened), `restart` (`default_bucket_index`, read only at startup).
+- `apply` classes: `hot` (visible next loop iteration), `reconnect` (sensor fields — the running `read_ambient_lux_values()` generator captured the old `Config`, so the stream must be re-opened), `restart` (`default_bucket_index`, `web_enabled`, `web_port`: read only at startup).
 
 ## Architecture
 
@@ -62,6 +63,8 @@ The frozen `Config` dataclass at the top of `main.py` is the **schema, the defau
 - The startup path re-anchors `current_bucket_index` to the monitor's *actual* current brightness (`nearest_bucket_index_for_pct`), not a fixed default — don't reintroduce a hardcoded starting bucket. Same re-anchoring is required after a bucket-table change or a backend switch.
 - `run()` only acts on *bucket transitions*, so anything else that changes the target (an offset change, a new curve) must set `Daemon._target_dirty` or it silently does nothing until the light changes.
 - **DBusMenu carries menu items, not widgets.** `QWidgetAction` (a slider in the tray menu) renders in a local Qt popup and is silently dropped by the real Plasma tray. The offset radio submenu is the workaround; real sliders belong in the settings window.
+- **PowerDevil caches an external monitor's brightness.** It reads it once when it detects the display, and its keys step from that cache. With Lunos on another machine the cache is always stale, so the first key press jumps. Relative steps therefore go through `adjust_brightness`, which starts from the tracked value.
+- **The web control has no login.** Don't expose `set_config`, `restart` or anything that takes a path or URL there.
 - **Overlapping buckets are correct.** The tray's curve editor warns when adjacent buckets *don't* overlap. Inverting that warning would push users into a visibly flickering curve — it is the single most damaging possible bug in that dialog.
 - `control.py` deliberately imports nothing from `main.py`: `main.py` runs as a script, so importing it back by name would create a second module object with its own `Config` class. Everything the server needs is duck-typed off the daemon object it is handed.
 - The settings window must not re-read the schema right after `set_config`: the daemon applies it only on the next loop iteration, so the editors would snap back to the old values.

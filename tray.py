@@ -59,7 +59,7 @@ from PySide6.QtWidgets import (
 # the app_id, which Qt takes from setDesktopFileName() - not from setWindowIcon().
 APP_ID = "dev.michaeljahn.Lunos"
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 RECONNECT_INTERVAL_MS = 2000
 OFFSET_MENU_RANGE = 30   # the tray submenu covers +/- this...
 OFFSET_MENU_STEP = 5     # ...in these steps. The settings window has the full slider.
@@ -70,6 +70,7 @@ SECTION_TITLES = {
     "behaviour": "Behaviour",
     "backend": "Backend",
     "notifications": "Notifications",
+    "web": "Web control",
 }
 
 # Verified against Breeze with QIcon.hasThemeIcon(): every first choice here exists.

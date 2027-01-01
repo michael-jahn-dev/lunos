@@ -94,6 +94,52 @@ Check with `ddcutil detect` that the monitor is found. Connect the HDMI cable be
 Pi on. Let only one computer at a time run Lunos for the same monitor: two of them mistake each
 other's changes for manual ones.
 
+### Changing the brightness from the computers on that monitor
+
+If Lunos runs on a Raspberry Pi, avoid the brightness keys of a connected KDE computer: Plasma
+steps from the value it last knew, not from the one Lunos has set since, so the brightness jumps.
+Use the web control instead. It works from any computer on the same network, with nothing to
+install.
+
+Switch it on once. From a computer that can reach the Pi over SSH:
+
+```sh
+ssh lunos-pi 'python3 -' << 'EOF'
+import json, os, socket
+
+s = socket.socket(socket.AF_UNIX)
+s.connect(f"/run/user/{os.getuid()}/lunos/control.sock")
+stream = s.makefile("rw")
+stream.readline()
+for request in ({"cmd": "set_config", "fields": {"web_enabled": True}}, {"cmd": "restart"}):
+    stream.write(json.dumps(request) + "\n")
+    stream.flush()
+    print(stream.readline().strip())
+EOF
+```
+
+Then open `http://lunos-pi.local:8090/` (with your Pi's host name). **Brighter** and **Darker** move
+the brightness by 5% from its real value, and Lunos keeps the difference as the offset.
+**Automatic** removes the offset.
+
+For keyboard shortcuts, let a key run one of these commands (`curl` ships with Windows 10 and 11):
+
+```sh
+curl -X POST http://lunos-pi.local:8090/brighter
+curl -X POST http://lunos-pi.local:8090/darker
+curl -X POST http://lunos-pi.local:8090/auto
+```
+
+- **KDE Plasma:** in System Settings, search for "Shortcuts", add a command and give it a key.
+  You can take the normal brightness keys away from Plasma and use them here.
+- **Windows:** create a shortcut on the desktop with the target
+  `curl.exe -X POST http://lunos-pi.local:8090/brighter`, then set *Shortcut key* and
+  *Run: Minimized* in its properties.
+
+A change lands with the next lux reading, usually within a few seconds. There is no login, so
+everyone on your network can use the page, but it cannot change any settings. If a work laptop does
+not reach the page, its VPN or firewall may block the local network; try the Pi's IP address first.
+
 ## Usage
 
 ```sh
@@ -163,6 +209,7 @@ socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/lunos/control.sock
 | `get_schema` | — | every setting with its type, range, default and current value |
 | `set_config` | `{"fields": {...}}` | validates, applies, and persists to `config.json` |
 | `set_offset` | `{"offset_pct": int}` | sets the standing offset and ends any override cooldown |
+| `adjust_brightness` | `{"step_pct": int}` | moves the brightness by a step from its current value and keeps the difference as the offset |
 | `pause` / `resume` | optional `seconds` | pause auto-adjustment (indefinitely, or for a while) |
 | `reload_config` | — | re-read `config.json` after hand-editing it |
 | `restart` | — | daemon exits cleanly; `Restart=always` brings it back |
@@ -186,8 +233,8 @@ Most settings apply live. Three groups differ:
 
 - **Sensor settings** (`sensor_url`, `sensor_event_id`, the two timeouts) drop and re-open the SSE
   stream, because a running stream captured the old values.
-- **`default_bucket_index`** only matters at startup, so it is saved but takes effect at the next
-  start. The settings window labels it as such.
+- **`default_bucket_index`**, **`web_enabled`** and **`web_port`** only matter at startup, so they
+  are saved but take effect at the next start. The settings window labels them as such.
 - Everything else is hot from the next lux reading onward.
 
 Notable fields:
@@ -215,6 +262,7 @@ Notable fields:
 | `offset_state_file` | Where the manual-brightness offset is persisted across restarts (see [Design notes](#design-notes)); `None` disables persistence |
 | `notifications_enabled` | Toggle desktop notifications |
 | `notification_timeout_ms` | How long a desktop notification stays visible |
+| `web_enabled` / `web_port` | Serve the [web control](#changing-the-brightness-from-the-computers-on-that-monitor) (off by default) and the port it uses (8090) |
 
 ## Design notes
 

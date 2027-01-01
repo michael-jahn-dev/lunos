@@ -871,6 +871,55 @@ class TestDaemonCommands(unittest.TestCase):
         daemon.handle_reading(20.0)
         self.assertEqual(monitor.writes, [30])
 
+    def adjust(self, daemon, *steps):
+        for step in steps:
+            self.assertTrue(daemon.dispatch("adjust_brightness", {"step_pct": step})["ok"])
+        daemon._drain_commands()
+
+    def test_step_starts_from_the_real_brightness(self):
+        # The case from the field: 5% on the monitor, and the computer's key jumped to 45%.
+        monitor = FakeMonitorController(current=20)
+        daemon = make_daemon(monitor)
+        daemon.handle_reading(36.3)
+        daemon.dispatch("set_offset", {"offset_pct": -15})
+        daemon._drain_commands()
+        daemon.handle_reading(36.3)
+        self.adjust(daemon, 5)
+        daemon.handle_reading(36.3)
+        self.assertEqual(monitor.writes, [5, 10])
+        self.assertEqual(daemon.override_guard.offset_pct, -10)
+
+    def test_quick_steps_add_up(self):
+        monitor = FakeMonitorController(current=20)
+        daemon = make_daemon(monitor)
+        self.adjust(daemon, 5, 5, 5)
+        daemon.handle_reading(20.0)
+        self.assertEqual(monitor.writes, [35])
+
+    def test_steps_past_the_limit_do_not_pile_up(self):
+        monitor = FakeMonitorController(current=20)
+        daemon = make_daemon(monitor)
+        self.adjust(daemon, *[-5] * 10, 5)
+        daemon.handle_reading(20.0)
+        self.assertEqual(monitor.writes, [10])  # min_brightness_pct 5, then one step up
+
+    def test_step_during_a_cooldown_uses_the_bucket_the_light_selects_now(self):
+        monitor = FakeMonitorController(current=20)
+        daemon = make_daemon(monitor)
+        daemon.handle_reading(20.0)
+        daemon.override_guard.start_override(600)
+        for _ in range(3):
+            daemon.handle_reading(500.0)  # held at 20% although the light now selects 80%
+        self.adjust(daemon, 5)
+        daemon.handle_reading(500.0)
+        self.assertEqual(monitor.writes, [25])
+        self.assertEqual(daemon.override_guard.offset_pct, -55)
+
+    def test_invalid_steps_are_rejected(self):
+        daemon = make_daemon()
+        for step in (None, 0, True, "5", 2.5, 100):
+            self.assertFalse(daemon.dispatch("adjust_brightness", {"step_pct": step})["ok"], step)
+
     def test_pause_blocks_adjustment_and_resume_reapplies(self):
         monitor = FakeMonitorController(current=20)
         daemon = make_daemon(monitor)

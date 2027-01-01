@@ -181,6 +181,7 @@ COMMANDS = {
     "get_schema",
     "set_config",
     "set_offset",
+    "adjust_brightness",
     "pause",
     "resume",
     "reload_config",
